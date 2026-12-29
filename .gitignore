@@ -1,0 +1,27 @@
+# Build artifacts (regenerable with make)
+build/
+*.o
+*.d
+*.a
+*.elf
+*.img
+*.ppm
+
+# GCC/BusyBox cross-build trees (regenerable; see docs/gcc-port.md)
+gcc-port/gcc_build15/
+gcc-port/gcc_cross_build/
+gcc-port/binutils_build_r/
+gcc-port/gmp_build_r/
+gcc-port/mpfr_build_r/
+gcc-port/mpc_build_r/
+gcc-port/riscv_gmp/
+gcc-port/riscv_mpfr/
+gcc-port/riscv_mpc/
+gcc-port/riscv_supc/
+gcc-port/riscv_std/
+gcc-port/riscv_stdlib/
+gcc-port/mpc_inst/
+gcc-port/logs/
+
+# macOS junk
+.DS_Store
