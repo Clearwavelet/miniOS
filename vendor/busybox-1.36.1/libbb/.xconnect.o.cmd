@@ -11,6 +11,7 @@ deps_libbb/xconnect.o := \
     $(wildcard include/config/feature/prefer/ipv4/address.h) \
   /Users/clearwave/Desktop/miniOS/libc/include/linux/ioctl.h \
   /Users/clearwave/Desktop/miniOS/libc/include/sys/ioctl.h \
+  /Users/clearwave/Desktop/miniOS/libc/include/linux/sockios.h \
   /Users/clearwave/Desktop/miniOS/libc/include/bbver.h \
   /Users/clearwave/Desktop/miniOS/libc/include/sys/types.h \
   /Users/clearwave/Desktop/miniOS/libc/include/stddef.h \

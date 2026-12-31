@@ -50,6 +50,7 @@ deps_shell/ash.o := \
     $(wildcard include/config/feature/sh/histfilesize.h) \
   /Users/clearwave/Desktop/miniOS/libc/include/linux/ioctl.h \
   /Users/clearwave/Desktop/miniOS/libc/include/sys/ioctl.h \
+  /Users/clearwave/Desktop/miniOS/libc/include/linux/sockios.h \
   /Users/clearwave/Desktop/miniOS/libc/include/bbver.h \
   /Users/clearwave/Desktop/miniOS/libc/include/fnmatch.h \
   /Users/clearwave/Desktop/miniOS/libc/include/stddef.h \

@@ -1,5 +1,6 @@
 #include "miniOS.h"
 #include "virtio.h"
+#include "mini_net.h"
 
 /* NS16550A UART at 0x10000000 (QEMU virt) */
 #define UART_BASE   0x10000000UL
@@ -356,12 +357,44 @@ extern char dram_end[];
 
 static void shell_boot(void);
 
+/* BusyBox ifconfig first looks for /proc/net/dev.  Keep a small procfs
+ * compatible file so interface enumeration does not depend on a full procfs
+ * implementation.  The address and flags still come from the kernel ioctl. */
+static void install_proc_net_dev(void)
+{
+    int proc, net, dev;
+
+    if (ramfs_resolve(1, "/proc", &proc) != 0) {
+        proc = ramfs_create_ino(1, "proc", RAMFS_T_DIR, 0755, 0, 0);
+        if (proc < 0) return;
+    }
+    if (ramfs_resolve(1, "/proc/net", &net) != 0) {
+        net = ramfs_create_ino(proc, "net", RAMFS_T_DIR, 0755, 0, 0);
+        if (net < 0) return;
+    }
+    if (ramfs_resolve(1, "/proc/net/dev", &dev) == 0) return;
+
+    dev = ramfs_create_ino(net, "dev", RAMFS_T_REG, 0444, 0, 0);
+    if (dev < 0) return;
+
+    static const char header[] =
+        "Inter-|   Receive                                                |  Transmit\n"
+        " face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n";
+    static const char interface[] =
+        "    en0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n";
+    if (ramfs_write_ino(dev, header, sizeof(header) - 1) < 0) return;
+    if (mini_net_present())
+        ramfs_append_ino(dev, interface, sizeof(interface) - 1);
+}
+
 void main(void)
 {
     uart_init();
     trap_init();
-    /* Probe virtio devices in M-mode (PMP bypassed). */
+    /* Probe virtio devices in M-mode (PMP bypassed), then bring up the
+       polled IPv4 stack.  A missing network device is not a boot failure. */
     virtio_init_all();
+    mini_net_init();
 
     puts("\n=========================================\n");
     puts("  miniOS - RISC-V toy operating system\n");
@@ -369,6 +402,7 @@ void main(void)
     puts("=========================================\n");
 
     ramfs_init();
+    install_proc_net_dev();
 
     puts("Disk filesystem mounted: "); putdec(ramfs_file_count());
     puts(" files\n");

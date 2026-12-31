@@ -23,6 +23,7 @@ static void putchar_(char c);
 
 static char out_buf[512];
 static int  out_len = 0;
+static int  format_capture = 0;
 
 void stdout_flush(void)
 {
@@ -220,9 +221,12 @@ int sprintf(char *dst, const char *fmt, ...)
     va_list ap;
     va_start(ap, fmt);
     char save_buf[512]; int save_len = out_len;
+    int saved_capture = format_capture;
     memcpy(save_buf, out_buf, sizeof(save_buf));
     out_len = 0;
+    format_capture = 1;
     vformat(fmt, ap);
+    format_capture = saved_capture;
     memcpy(dst, out_buf, out_len);
     dst[out_len] = 0;
     int r = out_len;
@@ -237,9 +241,12 @@ int snprintf(char *dst, size_t cap, const char *fmt, ...)
     va_list ap;
     va_start(ap, fmt);
     char save_buf[512]; int save_len = out_len;
+    int saved_capture = format_capture;
     memcpy(save_buf, out_buf, sizeof(save_buf));
     out_len = 0;
+    format_capture = 1;
     vformat(fmt, ap);
+    format_capture = saved_capture;
     if (cap > 0 && out_len > (int)cap - 1) out_len = (int)cap - 1;
     memcpy(dst, out_buf, out_len);
     dst[out_len] = 0;
@@ -253,9 +260,12 @@ int snprintf(char *dst, size_t cap, const char *fmt, ...)
 int vsprintf(char *dst, const char *fmt, va_list ap)
 {
     char save_buf[512]; int save_len = out_len;
+    int saved_capture = format_capture;
     memcpy(save_buf, out_buf, sizeof(save_buf));
     out_len = 0;
+    format_capture = 1;
     vformat(fmt, ap);
+    format_capture = saved_capture;
     memcpy(dst, out_buf, out_len);
     dst[out_len] = 0;
     int r = out_len;
@@ -267,9 +277,12 @@ int vsprintf(char *dst, const char *fmt, va_list ap)
 int vsnprintf(char *dst, size_t cap, const char *fmt, va_list ap)
 {
     char save_buf[512]; int save_len = out_len;
+    int saved_capture = format_capture;
     memcpy(save_buf, out_buf, sizeof(save_buf));
     out_len = 0;
+    format_capture = 1;
     vformat(fmt, ap);
+    format_capture = saved_capture;
     if (cap > 0 && out_len > (int)cap - 1) out_len = (int)cap - 1;
     memcpy(dst, out_buf, out_len);
     dst[out_len] = 0;
@@ -308,8 +321,11 @@ struct _FILE {
     int   fd;
     int   writing;        /* 1 = buffered writer */
     int   eof;
-    char  buf[1024];
+    char  buf[1024];      /* read buffer */
+    char  wbuf[1024];     /* independent write buffer for "r+" streams */
     int   pos, len;       /* read cursor / buffered bytes */
+    int   wlen;           /* pending bytes in wbuf */
+    int   unbuffered;     /* setvbuf(..., _IONBF, ...) */
 };
 
 /* vfprintf sink (declared above): when set, formatted output goes straight
@@ -317,11 +333,26 @@ struct _FILE {
 
 static void putchar_(char c)
 {
+    if (format_capture) {
+        if (out_len < (int)sizeof(out_buf) - 1)
+            out_buf[out_len++] = c;
+        return;
+    }
     if (sink) {
         sink_count++;
-        sink->buf[sink->len++] = c;
-        if (sink->len >= (int)sizeof(sink->buf))
-            sys_write(sink->fd, sink->buf, sink->len), sink->len = 0;
+        if (sink->unbuffered) {
+            sys_write(sink->fd, &c, 1);
+            return;
+        }
+        sink->wbuf[sink->wlen++] = c;
+        if (sink->wlen >= (int)sizeof(sink->wbuf)) {
+            sys_write(sink->fd, sink->wbuf, sink->wlen);
+            sink->wlen = 0;
+        }
+        return;
+    }
+    if (stdout->unbuffered) {
+        sys_write(1, &c, 1);
         return;
     }
     out_buf[out_len++] = c;
@@ -373,9 +404,11 @@ FILE *fopen(const char *path, const char *mode)
     FILE *f = malloc(sizeof(FILE));
     if (!f) { sys_close(fd); return 0; }
     f->fd = fd;
-    f->writing = (flags & 3) != 0;
+    f->writing = (flags & 3) != 0 || mode[1] == '+';
     f->eof = 0;
     f->pos = f->len = 0;
+    f->wlen = 0;
+    f->unbuffered = 0;
     if (flags & 512) sys_fstatat(-100, path, 0, 0);  /* keep compiler quiet */
     return f;
 }
@@ -399,9 +432,9 @@ FILE *freopen(const char *path, const char *mode, FILE *f)
 int fclose(FILE *f)
 {
     if (!f) return -1;
-    if (f->writing && f->len) {
-        sys_write(f->fd, f->buf, f->len);
-        f->len = 0;
+    if (f->writing && f->wlen) {
+        sys_write(f->fd, f->wbuf, f->wlen);
+        f->wlen = 0;
     }
     sys_close(f->fd);
     free(f);
@@ -420,8 +453,8 @@ int feof(FILE *f) { return f ? f->eof : 0; }
 static void std_stream_write(FILE *f, const char *p, int n)
 {
     stdout_flush();                 /* keep ordering with printf() output */
-    if (f == stderr) {
-        sys_write(2, p, n);         /* stderr is unbuffered */
+    if (f == stderr || f->unbuffered) {
+        sys_write(f->fd, p, n);     /* stderr and _IONBF streams */
         return;
     }
     while (n--) putchar_(*p++);     /* line buffered, like the tty should be */
@@ -431,22 +464,44 @@ int fflush(FILE *f)
 {
     if (!f) { stdout_flush(); return 0; }
     if (f == stdout || f == stderr) { stdout_flush(); return 0; }
-    if (f->writing && f->len) {
-        sys_write(f->fd, f->buf, f->len);
-        f->len = 0;
+    if (f->writing && f->wlen) {
+        sys_write(f->fd, f->wbuf, f->wlen);
+        f->wlen = 0;
     }
     return 0;
 }
+
+int setvbuf(FILE *f, char *buf, int mode, size_t size)
+{
+    (void)buf; (void)size;
+    if (!f || (mode != _IOFBF && mode != _IOLBF && mode != _IONBF)) return -1;
+    fflush(f);
+    f->unbuffered = (mode == _IONBF);
+    return 0;
+}
+
+void setbuf(FILE *f, char *buf)
+{
+    setvbuf(f, buf, buf ? _IOFBF : _IONBF, buf ? 1024 : 0);
+}
+
+int fseeko(FILE *f, long off, int whence) { return fseek(f, off, whence); }
+long ftello(FILE *f) { return ftell(f); }
 
 int fputc(int c, FILE *f)
 {
     if (!f) { putchar_( (char)c); return c; }
     if (f == stdout || f == stderr) { std_stream_write(f, (char *)&c, 1); return c; }
     if (f->writing) {
-        f->buf[f->len++] = (char)c;
-        if (f->len >= (int)sizeof(f->buf)) {
-            sys_write(f->fd, f->buf, f->len);
-            f->len = 0;
+        if (f->unbuffered) {
+            char cc = (char)c;
+            sys_write(f->fd, &cc, 1);
+            return c;
+        }
+        f->wbuf[f->wlen++] = (char)c;
+        if (f->wlen >= (int)sizeof(f->wbuf)) {
+            sys_write(f->fd, f->wbuf, f->wlen);
+            f->wlen = 0;
         }
         return c;
     }
@@ -473,14 +528,18 @@ size_t fwrite(const void *p, size_t sz, size_t n, FILE *f)
         return n;
     }
     if (f->writing) {
+        if (f->unbuffered) {
+            sys_write(f->fd, src, (long)total);
+            return n;
+        }
         while (total) {
-            int take = total < (size_t)(sizeof(f->buf) - f->len)
-                     ? (int)total : (int)(sizeof(f->buf) - f->len);
-            memcpy(f->buf + f->len, src, take);
-            f->len += take; src += take; total -= take;
-            if (f->len >= (int)sizeof(f->buf)) {
-                sys_write(f->fd, f->buf, f->len);
-                f->len = 0;
+            int take = total < (size_t)(sizeof(f->wbuf) - f->wlen)
+                     ? (int)total : (int)(sizeof(f->wbuf) - f->wlen);
+            memcpy(f->wbuf + f->wlen, src, take);
+            f->wlen += take; src += take; total -= take;
+            if (f->wlen >= (int)sizeof(f->wbuf)) {
+                sys_write(f->fd, f->wbuf, f->wlen);
+                f->wlen = 0;
             }
         }
         return n;
@@ -563,7 +622,7 @@ long ftell(FILE *f)
     if (!f || f == stdout || f == stderr) return -1;
     long pos = sys_lseek(f->fd, 0, SEEK_CUR);
     if (pos < 0) return -1;
-    if (f->writing) return pos + f->len;
+    if (f->writing) return pos + f->wlen;
     return pos - (f->len - f->pos);
 }
 
@@ -586,8 +645,10 @@ FILE *stdio_fdopen(int fd, const char *mode)
     FILE *f = malloc(sizeof(FILE));
     if (!f) return 0;
     f->fd = fd;
-    f->writing = (mode[0] == 'w' || mode[0] == 'a') ? 1 : 0;
+    f->writing = (mode[0] == 'w' || mode[0] == 'a' || mode[1] == '+') ? 1 : 0;
     f->eof = 0;
     f->pos = f->len = 0;
+    f->wlen = 0;
+    f->unbuffered = 0;
     return f;
 }

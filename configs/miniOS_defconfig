@@ -48,3 +48,34 @@ ASH_GETOPTS
 FEATURE_FANCY_ECHO
 FEATURE_CATN
 FEATURE_FANCY_HEAD
+
+# General-purpose file, text and binary utilities (first batch).
+CP
+MV
+CHMOD
+CHOWN
+RMDIR
+STAT
+CUT
+SORT
+UNIQ
+TR
+PRINTF
+TEE
+OD
+HEXDUMP
+XXD
+STRINGS
+BASE64
+MD5SUM
+SHA1SUM
+SHA256SUM
+CMP
+DIFF
+
+# IPv4/plain-HTTP networking tools.  Keep IPv6, FTP, TLS and fancy ping
+# features disabled until their required kernel/libc support exists.
+PING
+WGET
+IFCONFIG
+FEATURE_IFCONFIG_STATUS

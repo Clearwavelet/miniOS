@@ -5,6 +5,7 @@ extern "C" {
 #endif
 #include <stddef.h>
 typedef long pid_t;
+typedef char *caddr_t;
 typedef int  mode_t;
 typedef unsigned long ino_t;
 typedef long off_t;

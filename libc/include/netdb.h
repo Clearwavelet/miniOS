@@ -40,6 +40,10 @@ struct addrinfo {
 extern int getaddrinfo(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res);
 extern void freeaddrinfo(struct addrinfo *res);
 extern char *gai_strerror(int errcode);
+extern char *hstrerror(int err);
+extern int getnameinfo(const struct sockaddr *sa, socklen_t salen,
+                       char *node, socklen_t nodelen,
+                       char *service, socklen_t servlen, int flags);
 #define EAFNOSUPPORT 97
 
 struct servent {

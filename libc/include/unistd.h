@@ -77,8 +77,8 @@ long getgid(void);
 long getegid(void);
 int getpagesize(void);
 long sysconf(int name);
-int chown(const char *path, long owner, long group);
-int lchown(const char *path, long owner, long group);
+int chown(const char *path, uid_t owner, gid_t group);
+int lchown(const char *path, uid_t owner, gid_t group);
 int chmod(const char *path, long mode);
 int fchmod(int fd, long mode);
 int chdir(const char *path);
@@ -108,6 +108,7 @@ extern int setpriority(int which, int who, int prio);
 extern pid_t getpgrp(void);
 extern int setpgid(pid_t pid, pid_t pgid);
 extern pid_t getpgid(pid_t pid);
+extern int killpg(pid_t pgid, int sig);
 extern pid_t setsid(void);
 extern pid_t getsid(pid_t pid);
 

@@ -26,6 +26,8 @@ char *strtok(char *s, const char *delim);
 size_t strspn(const char *s, const char *accept);
 size_t strcspn(const char *s, const char *reject);
 char *strtok_r(char *s, const char *delim, char **saveptr);
+char *strsep(char **stringp, const char *delim);
+int   strverscmp(const char *s1, const char *s2);
 
 extern char *strchrnul(const char *, int);
 extern size_t strnlen(const char *, size_t);

@@ -87,6 +87,7 @@ int mkfifo(const char *path, long mode);
 #include <sys/types.h>
 int   umask(int mask);
 int   utimensat(int dirfd, const char *path, const struct timespec *times, int flags);
+int   futimens(int fd, const struct timespec times[2]);
 
 #ifdef __cplusplus
 }

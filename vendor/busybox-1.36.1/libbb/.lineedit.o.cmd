@@ -26,6 +26,7 @@ deps_libbb/lineedit.o := \
     $(wildcard include/config/feature/reverse/search.h) \
   /Users/clearwave/Desktop/miniOS/libc/include/linux/ioctl.h \
   /Users/clearwave/Desktop/miniOS/libc/include/sys/ioctl.h \
+  /Users/clearwave/Desktop/miniOS/libc/include/linux/sockios.h \
   /Users/clearwave/Desktop/miniOS/libc/include/bbver.h \
   /Users/clearwave/Desktop/miniOS/vendor/busybox-1.36.1/include/busybox.h \
     $(wildcard include/config/feature/prefer/applets.h) \

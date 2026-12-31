@@ -7,6 +7,7 @@
  */
 #include "miniOS.h"
 #include "virtio.h"
+#include "mini_net.h"
 #include <string.h>
 
 #define MMIO_MAGIC_OFF     0x000
@@ -110,6 +111,7 @@ static int wait_used(vring_t *vq, uint16_t want_id, uint32_t *len_out)
 void virtio_init_all(void)
 {
     virtio_blk_init();
+    virtio_net_init();
 }
 
 int vring_send_sync(volatile uint32_t *base, int qidx, vring_t *vq,

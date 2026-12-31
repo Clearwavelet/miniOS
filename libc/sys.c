@@ -265,79 +265,6 @@ void sys_yield(void)
     __asm__ volatile("ecall" :: "r"(a7) : "memory");
 }
 
-/* --- tiny netdb/socket stubs (no networking, but busybox references them) --- */
-#include <netdb.h>
-#include <sys/socket.h>
-
-struct hostent *gethostbyname(const char *name)
-{
-    (void)name;
-    return 0; /* unknown host */
-}
-
-int gethostname(char *name, int len)
-{
-    const char *h = "minios";
-    int i = 0;
-    if (!name)
-        return -1;
-    while (i < len - 1 && h[i]) {
-        name[i] = h[i];
-        i++;
-    }
-    name[i] = 0;
-    return 0;
-}
-
-char *inet_ntoa(struct in_addr addr)
-{
-    static char buf[16];
-    unsigned char *b = (unsigned char *)&addr.s_addr;
-    /* network order: s_addr holds bytes as stored */
-    int n = 0;
-    for (int i = 3; i >= 0; i--) {
-        char tmp[4];
-        int v = b[i];
-        int k = 0;
-        if (v >= 10) { tmp[k++] = '0' + v / 10; tmp[k++] = '0' + v % 10; }
-        else tmp[k++] = '0' + v;
-        for (int j = 0; j < k; j++)
-            buf[n++] = tmp[j];
-        buf[n++] = '.';
-    }
-    buf[n - 1] = 0;
-    return buf;
-}
-
-uint32_t inet_addr(const char *cp)
-{
-    unsigned int parts[4];
-    int np = 0;
-    unsigned int cur = 0;
-    int have = 0;
-    if (!cp)
-        return 0;
-    for (const char *p = cp;; p++) {
-        if (*p >= '0' && *p <= '9') {
-            cur = cur * 10 + (unsigned)(*p - '0');
-            have = 1;
-        } else if (*p == '.' || *p == 0) {
-            if (!have || np == 4)
-                return 0xFFFFFFFF;
-            parts[np++] = cur;
-            cur = 0;
-            have = 0;
-            if (*p == 0)
-                break;
-        } else {
-            return 0xFFFFFFFF;
-        }
-    }
-    if (np != 4)
-        return 0xFFFFFFFF;
-    return (parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3];
-}
-
 #ifndef SEEK_SET
 #define SEEK_SET 0
 #define SEEK_CUR 1
@@ -399,8 +326,8 @@ long getegid(void) { return sys_getegid(); }
 int setuid(long uid) { return (int)sys_setuid(uid); }
 int setgid(long gid) { return (int)sys_setgid(gid); }
 int umask(int mask) { return (int)sys_umask(mask); }
-int chown(const char *path, long owner, long group)  { return (int)sys_fchownat(path, owner, group); }
-int lchown(const char *path, long owner, long group) { return (int)sys_fchownat(path, owner, group); }
+int chown(const char *path, uid_t owner, gid_t group)  { return (int)sys_fchownat(path, owner, group); }
+int lchown(const char *path, uid_t owner, gid_t group) { return (int)sys_fchownat(path, owner, group); }
 int chmod(const char *path, long mode) { return (int)sys_fchmodat(path, (int)mode); }
 int fchmod(int fd, long mode) { return (int)sys_fchmod(fd, (int)mode); }
 int chdir(const char *path) { return (int)sys_chdir(path); }

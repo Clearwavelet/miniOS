@@ -190,6 +190,19 @@ extern char __bss_end;
 #define SYS_FTRUNCATE     46
 #define SYS_LSEEK         62
 #define SYS_GETDENTS64    61
+#define SYS_SOCKET        198
+#define SYS_BIND          200
+#define SYS_LISTEN        201
+#define SYS_ACCEPT        202
+#define SYS_CONNECT       203
+#define SYS_GETSOCKNAME   204
+#define SYS_GETPEERNAME   205
+#define SYS_SENDTO        206
+#define SYS_RECVFROM      207
+#define SYS_SETSOCKOPT    208
+#define SYS_GETSOCKOPT    209
+#define SYS_SHUTDOWN      210
+#define SYS_RESOLVE       300   /* miniOS-internal IPv4 DNS resolver */
 
 /* errno values returned by sys_entry */
 #define ENOERR   0

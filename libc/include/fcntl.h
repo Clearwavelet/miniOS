@@ -11,7 +11,7 @@ extern "C" {
 #define O_EXCL   128
 #define O_TRUNC  512
 #define O_APPEND 1024
-#define O_NOFOLLOW   2048
+#define O_NOFOLLOW   131072
 #define O_NONBLOCK   2048
 #define O_SYNC      1052672
 #define O_DSYNC     4096

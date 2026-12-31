@@ -106,7 +106,6 @@ extern int errno_;
 #define EOVERFLOW 75
 #define ENOTSUP 95
 #define EOPNOTSUPP 95
-#define EWOULDBLOCK 11
 #define ENOTBLK 15
 #define ELOOP 40
 #define ENAMETOOLONG 36

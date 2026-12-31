@@ -4,6 +4,7 @@ deps_libbb/auto_string.o := \
   libbb/auto_string.c \
   /Users/clearwave/Desktop/miniOS/libc/include/linux/ioctl.h \
   /Users/clearwave/Desktop/miniOS/libc/include/sys/ioctl.h \
+  /Users/clearwave/Desktop/miniOS/libc/include/linux/sockios.h \
   /Users/clearwave/Desktop/miniOS/libc/include/bbver.h \
   /Users/clearwave/Desktop/miniOS/vendor/busybox-1.36.1/include/libbb.h \
     $(wildcard include/config/feature/shadowpasswds.h) \

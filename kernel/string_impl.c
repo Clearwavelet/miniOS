@@ -87,3 +87,19 @@ char *strncat(char *dst, const char *src, size_t n)
     d[i] = '\0';
     return dst;
 }
+
+/* lwIP's netif_find() uses atoi() for the numeric part of names such as
+ * "en0".  The kernel does not link the user libc, so provide the small
+ * freestanding equivalent here. */
+int atoi(const char *s)
+{
+    int sign = 1;
+    int value = 0;
+    while (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r') s++;
+    if (*s == '-') { sign = -1; s++; }
+    else if (*s == '+') s++;
+    while (*s >= '0' && *s <= '9') {
+        value = value * 10 + (*s++ - '0');
+    }
+    return sign * value;
+}

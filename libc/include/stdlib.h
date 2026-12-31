@@ -63,6 +63,7 @@ int wctomb(char *, wchar_t);
 size_t wcstombs(char *, const wchar_t *, size_t);
 int system(const char *);
 size_t mbstowcs(wchar_t *, const char *, size_t);
+void *alloca(size_t);
 
 #ifdef __cplusplus
 }

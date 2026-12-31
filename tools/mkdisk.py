@@ -267,6 +267,7 @@ def main():
         ('editor.elf', 'build/editor.elf'),
         ('kilo.elf', 'build/kilo.elf'),
         ('busybox.elf', 'build/busybox.elf'),
+        ('curl.elf', 'build/curl.elf'),
         ('gcc.elf', 'build/gcc.elf'), ('cc1.elf', 'build/cc1.elf'),
         ('as.elf', 'build/as.elf'), ('ld.elf', 'build/ld.elf'),
         ('sum.bas', 'programs/sum.bas'), ('count.bas', 'programs/count.bas'),
@@ -279,7 +280,8 @@ def main():
 
     for alias, target in [('gcc', 'gcc.elf'), ('xgcc', 'gcc.elf'),
                          ('cc1', 'cc1.elf'), ('as', 'as.elf'), ('ld', 'ld.elf'),
-                         ('editor', 'editor.elf'), ('kilo', 'kilo.elf')]:
+                         ('editor', 'editor.elf'), ('kilo', 'kilo.elf'),
+                         ('curl', 'curl.elf')]:
         img.add_hardlink(alias, target)
 
     img.add_file('readme.txt', (

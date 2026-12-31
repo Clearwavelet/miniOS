@@ -142,6 +142,7 @@ int cfsetospeed(struct termios *t, speed_t speed);
 int cfsetispeed(struct termios *t, speed_t speed);
 pid_t tcgetpgrp(int fd);
 int tcsetpgrp(int fd, pid_t pgrp);
+int tcflush(int fd, int queue_selector);
 
 
 #define PARENB 0000400

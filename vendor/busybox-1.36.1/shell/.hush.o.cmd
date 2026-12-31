@@ -62,6 +62,7 @@ deps_shell/hush.o := \
     $(wildcard include/config/hush/bash/source/curdir.h) \
   /Users/clearwave/Desktop/miniOS/libc/include/linux/ioctl.h \
   /Users/clearwave/Desktop/miniOS/libc/include/sys/ioctl.h \
+  /Users/clearwave/Desktop/miniOS/libc/include/linux/sockios.h \
   /Users/clearwave/Desktop/miniOS/libc/include/bbver.h \
   /Users/clearwave/Desktop/miniOS/libc/include/malloc.h \
   /Users/clearwave/Desktop/miniOS/libc/include/stdlib.h \

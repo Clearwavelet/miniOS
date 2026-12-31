@@ -4,6 +4,7 @@
 extern "C" {
 #endif
 #include <sys/ioctl.h>
+#include <linux/sockios.h>
 #define _IOC_NRBITS 8
 #define _IOC_TYPEBITS 8
 #define _IOC_SIZEBITS 14

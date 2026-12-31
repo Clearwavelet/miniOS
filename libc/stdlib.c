@@ -233,11 +233,14 @@ void qsort(void *base, size_t nmemb, size_t sz,
     char *b = base;
     char *tmp = (sz <= 256) ? (char[256]){0} : malloc(sz);
     for (size_t i = 1; i < nmemb; i++) {
-        char *cur = b + i * sz;
         size_t j = i;
-        while (j > 0 && cmp(cur - sz, cur) > 0) {
-            memcpy(tmp, cur - sz, sz);
-            memcpy(cur - sz, cur, sz);
+        while (j > 0) {
+            char *prev = b + (j - 1) * sz;
+            char *cur = b + j * sz;
+            if (cmp(prev, cur) <= 0)
+                break;
+            memcpy(tmp, prev, sz);
+            memcpy(prev, cur, sz);
             memcpy(cur, tmp, sz);
             j--;
         }

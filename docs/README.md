@@ -10,6 +10,7 @@
 | [busybox.md](busybox.md) | BusyBox 1.36.1（ash）作为 PID 1 |
 | [gcc-port.md](gcc-port.md) | GCC 15.2.0 / Binutils 2.47 交叉移植到 miniOS |
 | [build-test.md](build-test.md) | 构建、QEMU 运行与回归测试 |
+| [network.md](network.md) | IPv4、virtio-net、lwIP、socket 与 plain HTTP 工具 |
 
 关键入口：`Makefile`、`kernel/main.c`、`kernel/miniOS.h`、`test.sh`。
 当前状态摘要见项目根目录 `STATUS.md`（历史记录，可能滞后）。

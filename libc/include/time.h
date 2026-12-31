@@ -42,6 +42,8 @@ double difftime(time_t, time_t);
 time_t mktime(struct tm *);
 char *ctime(const time_t *);
 int timespec_get(struct timespec *, int);
+int nanosleep(const struct timespec *, struct timespec *);
+int utimes(const char *, const struct timeval *);
 
 #ifdef __cplusplus
 }

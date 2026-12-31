@@ -437,6 +437,7 @@ struct _FILE_mirror {
     int   eof;
     char  buf[1024];
     int   pos, len;
+    int   unbuffered;
 };
 
 int clearerr(FILE *f)
@@ -467,6 +468,7 @@ struct _FILE_x {
     int   eof;
     char  buf[1024];
     int   pos, len;
+    int   unbuffered;
 };
 
 int dprintf(int fd, const char *fmt, ...)
@@ -474,7 +476,7 @@ int dprintf(int fd, const char *fmt, ...)
     va_list ap;
     va_start(ap, fmt);
     struct _FILE_x f;
-    f.fd = fd; f.writing = 1; f.eof = 0; f.pos = f.len = 0;
+    f.fd = fd; f.writing = 1; f.eof = 0; f.pos = f.len = 0; f.unbuffered = 0;
     int r = vfprintf((FILE *)&f, fmt, ap);
     va_end(ap);
     if (f.len) sys_write(fd, f.buf, f.len);
@@ -605,26 +607,6 @@ int globfree(glob_t *pglob)
     pglob->gl_pathv = NULL;
     pglob->gl_pathc = 0;
     return 0;
-}
-
-/* ---------------- sockets (no network, but referenced) --------------- */
-
-int socket(int domain, int type, int protocol)
-{
-    (void)domain; (void)type; (void)protocol;
-    return -1;   /* ENOTSUP-ish */
-}
-
-int bind(int fd, const void *addr, unsigned len)
-{ (void)fd; (void)addr; (void)len; return 0; }
-
-int listen(int fd, int backlog) { (void)fd; (void)backlog; return 0; }
-
-ssize_t sendto(int fd, const void *buf, size_t len, int flags,
-               const void *addr, unsigned addrlen)
-{
-    (void)fd; (void)flags; (void)addr; (void)addrlen;
-    return sys_write(1, buf, (long)len);
 }
 
 /* ---------------- misc ------------------------------------------------ */

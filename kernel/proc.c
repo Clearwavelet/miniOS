@@ -16,7 +16,11 @@
  */
 
 #include "miniOS.h"
+#include "mini_net.h"
+#include "mini_sock.h"
 #include <sys/stat.h>
+#include <poll.h>
+#include <sys/socket.h>
 #include <time.h>
 #include <errno.h>
 #include "string.h"
@@ -39,6 +43,7 @@ typedef char dir_names_t[MAX_FILENAME];
 #define FD_FILE  3
 #define FD_DIR   4
 #define FD_NULL  5        /* /dev/null: reads EOF, writes discarded */
+#define FD_SOCKET 6       /* kernel-owned IPv4 socket table entry */
 
 /* Why a state-2 process sleeps; the scheduler wakes it only when the
    event itself happened (uart input, a zombie child, pipe space/data). */
@@ -46,13 +51,20 @@ typedef char dir_names_t[MAX_FILENAME];
 #define BLK_CHILD   2
 #define BLK_PIPE_RD 3
 #define BLK_PIPE_WR 4
+#define BLK_SOCKET  5
+
+#define BLK_OP_CONNECT 1
+#define BLK_OP_READ    2
+#define BLK_OP_WRITE   3
 
 struct fdent {
     int type;
     int pipe_idx;        /* pipe index for FD_PIPE */
+    int sock_idx;        /* socket index for FD_SOCKET */
     int ino;             /* inode for FD_FILE / FD_DIR */
     int off;             /* file offset */
     int cloexec;        /* close on execve (O_CLOEXEC / F_SETFD) */
+    int nonblock;       /* O_NONBLOCK for socket/pipe reads and writes */
     int pipe_wr;        /* 1 if this FD_PIPE entry is the write end */
 };
 
@@ -84,7 +96,8 @@ struct proc {
     unsigned uid, euid, gid, egid;
     unsigned umask;
     int  blocked_on;                 /* BLK_* above, 0 = not waiting */
-    long blk_arg;                    /* pipe index or waited-for pid */
+    int  blk_op;                     /* socket operation for BLK_SOCKET */
+    long blk_arg;                    /* pipe index, socket index or pid */
     char inbuf[256];                 /* buffered console line for fd 0 */
     int  in_off, in_len;
     int  in_collecting;             /* 1 while a line is being assembled */
@@ -243,10 +256,14 @@ static void fd_close_one(struct proc *p, int f)
         pipes[p->fd[f].pipe_idx].used &&
         pipes[p->fd[f].pipe_idx].nwr > 0)
         pipes[p->fd[f].pipe_idx].nwr--;
+    if (p->fd[f].type == FD_SOCKET)
+        mini_sock_release(p->fd[f].sock_idx);
     p->fd[f].type = FD_NONE;
     p->fd[f].pipe_idx = -1;
+    p->fd[f].sock_idx = -1;
     p->fd[f].pipe_wr = 0;
     p->fd[f].cloexec = 0;
+    p->fd[f].nonblock = 0;
 }
 
 static void fd_dup_inc(struct proc *p, int dst)
@@ -255,6 +272,8 @@ static void fd_dup_inc(struct proc *p, int dst)
         p->fd[dst].pipe_idx >= 0 && p->fd[dst].pipe_idx < MAX_PIPES &&
         pipes[p->fd[dst].pipe_idx].used)
         pipes[p->fd[dst].pipe_idx].nwr++;
+    if (p->fd[dst].type == FD_SOCKET)
+        mini_sock_addref(p->fd[dst].sock_idx);
 }
 
 static void fd_inherit(struct proc *dst, struct proc *src)
@@ -265,6 +284,8 @@ static void fd_inherit(struct proc *dst, struct proc *src)
             dst->fd[i].pipe_idx >= 0 && dst->fd[i].pipe_idx < MAX_PIPES &&
             pipes[dst->fd[i].pipe_idx].used)
             pipes[dst->fd[i].pipe_idx].nwr++;
+        if (dst->fd[i].type == FD_SOCKET)
+            mini_sock_addref(dst->fd[i].sock_idx);
     }
 #if MINIOS_TRACE
     puts("[fdinherit] child pid="); putdec(dst->pid);
@@ -289,15 +310,15 @@ static struct proc *new_proc(const char *name)
         p->ppid = cur ? cur->pid : 0;
         p->state = 0;
         memcpy(p->name, name, sizeof(p->name));
-        for (int f = 0; f < 16; f++) { p->fd[f].type = FD_NONE; p->fd[f].pipe_idx = -1; p->fd[f].ino = -1; p->fd[f].off = 0; p->fd[f].cloexec = 0; p->fd[f].pipe_wr = 0; }
+        for (int f = 0; f < 16; f++) { p->fd[f].type = FD_NONE; p->fd[f].pipe_idx = -1; p->fd[f].sock_idx = -1; p->fd[f].ino = -1; p->fd[f].off = 0; p->fd[f].cloexec = 0; p->fd[f].nonblock = 0; p->fd[f].pipe_wr = 0; }
         /* stdin/stdout/stderr are the console */
-        for (int f = 0; f < 3; f++) { p->fd[f].type = FD_TTY; p->fd[f].pipe_idx = -1; p->fd[f].ino = -1; p->fd[f].off = 0; p->fd[f].cloexec = 0; p->fd[f].pipe_wr = 0; }
+        for (int f = 0; f < 3; f++) { p->fd[f].type = FD_TTY; p->fd[f].pipe_idx = -1; p->fd[f].sock_idx = -1; p->fd[f].ino = -1; p->fd[f].off = 0; p->fd[f].cloexec = 0; p->fd[f].nonblock = 0; p->fd[f].pipe_wr = 0; }
         p->pending = 0; p->masked = 0;
         for (int s = 0; s < 32; s++) p->sig_handler[s] = 0;
         p->cwd_ino = 1; p->uid = p->euid = p->gid = p->egid = 0;
         p->umask = 022;
         p->exit_status = 0;
-        p->blocked_on = 0; p->blk_arg = 0;
+        p->blocked_on = 0; p->blk_arg = 0; p->blk_op = 0;
         p->in_off = p->in_len = 0;
         p->seen_sys = 0;
         p->sys_seq = 0;
@@ -475,6 +496,17 @@ static long do_write(struct proc *p, long fd, const char *buf, long len)
         p->fd[fd].off += n;
         return n;
     }
+    if (fd >= 0 && fd < 16 && p->fd[fd].type == FD_SOCKET) {
+        long r = mini_sock_send(p->fd[fd].sock_idx, buf, len, 0, NULL);
+        if (r == -EAGAIN && !p->fd[fd].nonblock) {
+            p->state = 2;
+            p->blocked_on = BLK_SOCKET;
+            p->blk_op = BLK_OP_WRITE;
+            p->blk_arg = p->fd[fd].sock_idx;
+            syscall_restart = 1;
+        }
+        return r;
+    }
     if (fd >= 0 && fd < 16 && p->fd[fd].type == FD_PIPE) {
         struct pipefd *pi = &pipes[p->fd[fd].pipe_idx];
         long i = 0;
@@ -583,6 +615,17 @@ static long do_read(struct proc *p, long fd, char *buf, long len)
         if (got > 0) p->fd[fd].off += got;
 return got;
     }
+    if (fd >= 0 && fd < 16 && p->fd[fd].type == FD_SOCKET) {
+        long r = mini_sock_recv(p->fd[fd].sock_idx, buf, len, 0, NULL);
+        if (r == -EAGAIN && !p->fd[fd].nonblock) {
+            p->state = 2;
+            p->blocked_on = BLK_SOCKET;
+            p->blk_op = BLK_OP_READ;
+            p->blk_arg = p->fd[fd].sock_idx;
+            syscall_restart = 1;
+        }
+        return r;
+    }
     if (fd >= 0 && fd < 16 && p->fd[fd].type == FD_PIPE) {
         struct pipefd *pi = &pipes[p->fd[fd].pipe_idx];
         long got = 0;
@@ -613,6 +656,55 @@ return got;
         return got;
     }
     return -EBADF;
+}
+
+/* Immediate readiness query used by libc's poll(2).  The libc side supplies
+ * the timeout loop; keeping the kernel operation non-blocking also lets it
+ * inspect several fds without holding a process to sleep here. */
+static long do_ppoll(struct proc *p, struct pollfd *fds, unsigned long nfds)
+{
+    long ready = 0;
+    if (!fds && nfds) return -EFAULT;
+    for (unsigned long i = 0; i < nfds; i++) {
+        int fd = fds[i].fd;
+        short events = fds[i].events;
+        fds[i].revents = 0;
+        if (fd < 0 || fd >= 16 || p->fd[fd].type == FD_NONE) {
+            fds[i].revents = POLLNVAL;
+            ready++;
+            continue;
+        }
+        if (p->fd[fd].type == FD_SOCKET) {
+            int want = 0, got;
+            if (events & (POLLIN | POLLPRI)) want |= MINI_SOCK_EVENT_READ;
+            if (events & POLLOUT) want |= MINI_SOCK_EVENT_WRITE;
+            got = mini_sock_ready(p->fd[fd].sock_idx, want);
+            if (got & MINI_SOCK_EVENT_READ)
+                fds[i].revents |= POLLIN | POLLRDNORM;
+            if (got & MINI_SOCK_EVENT_WRITE)
+                fds[i].revents |= POLLOUT | POLLWRNORM;
+            if (got & MINI_SOCK_EVENT_ERROR) fds[i].revents |= POLLERR;
+            if (got & MINI_SOCK_EVENT_HUP) fds[i].revents |= POLLHUP;
+        } else if (p->fd[fd].type == FD_TTY) {
+            if ((events & POLLIN) && uart_input_ready())
+                fds[i].revents |= POLLIN | POLLRDNORM;
+            if (events & POLLOUT)
+                fds[i].revents |= POLLOUT | POLLWRNORM;
+        } else if (p->fd[fd].type == FD_PIPE) {
+            struct pipefd *pi = &pipes[p->fd[fd].pipe_idx];
+            if ((events & POLLIN) && (pi->cap_used > 0 || pi->nwr == 0))
+                fds[i].revents |= POLLIN | POLLRDNORM;
+            if ((events & POLLOUT) && pi->cap_used < PIPE_CAP)
+                fds[i].revents |= POLLOUT | POLLWRNORM;
+        } else {
+            /* Regular files and /dev/null are always ready for their
+             * supported operations; this is not a socket readiness claim. */
+            if (events & POLLIN) fds[i].revents |= POLLIN | POLLRDNORM;
+            if (events & POLLOUT) fds[i].revents |= POLLOUT | POLLWRNORM;
+        }
+        if (fds[i].revents) ready++;
+    }
+    return ready;
 }
 
 /* ---------- path resolution (hierarchical inode tree) ----------
@@ -763,10 +855,122 @@ long sys_entry(long a7, long a0, long a1, long a2, long a3, long a4, long a5)
         return do_write(p, a0, (const char *)a1, a2);
     case SYS_READ:
         return do_read(p, a0, (char *)a1, a2);
+    case SYS_PPOLL:
+        return do_ppoll(p, (struct pollfd *)a0, (unsigned long)a1);
+    case SYS_SOCKET: {
+        int idx = mini_sock_create((int)a0, (int)a1, (int)a2);
+        int f;
+        if (idx < 0) return idx;
+        f = alloc_fd(p);
+        if (f < 0) {
+            mini_sock_release(idx);
+            return -ENFILE;
+        }
+        p->fd[f].type = FD_SOCKET;
+        p->fd[f].sock_idx = idx;
+        p->fd[f].pipe_idx = -1;
+        p->fd[f].ino = -1;
+        p->fd[f].off = 0;
+        p->fd[f].cloexec = 0;
+        p->fd[f].nonblock = 0;
+        p->fd[f].pipe_wr = 0;
+        return f;
+    }
+    case SYS_BIND:
+    case SYS_CONNECT: {
+        int fd = (int)a0;
+        int rc;
+        if (fd < 0 || fd >= 16 || p->fd[fd].type != FD_SOCKET) return -EBADF;
+        if (a2 < (long)sizeof(struct mini_sockaddr_in)) return -EINVAL;
+        if (a7 == SYS_BIND)
+            rc = mini_sock_bind(p->fd[fd].sock_idx,
+                                (const struct mini_sockaddr_in *)a1);
+        else
+            rc = mini_sock_connect(p->fd[fd].sock_idx,
+                                   (const struct mini_sockaddr_in *)a1);
+        if (a7 == SYS_CONNECT && rc == -EINPROGRESS && !p->fd[fd].nonblock) {
+            p->state = 2;
+            p->blocked_on = BLK_SOCKET;
+            p->blk_op = BLK_OP_CONNECT;
+            p->blk_arg = p->fd[fd].sock_idx;
+            syscall_restart = 1;
+        }
+        return rc;
+    }
+    case SYS_SENDTO:
+    case SYS_RECVFROM: {
+        int fd = (int)a0;
+        int flags = (int)a3;
+        long rc;
+        if (fd < 0 || fd >= 16 || p->fd[fd].type != FD_SOCKET) return -EBADF;
+        if (a7 == SYS_SENDTO) {
+            const struct mini_sockaddr_in *dst = NULL;
+            if (a4 && a5 >= (long)sizeof(struct mini_sockaddr_in))
+                dst = (const struct mini_sockaddr_in *)a4;
+            rc = mini_sock_send(p->fd[fd].sock_idx, (const void *)a1, a2,
+                                flags, dst);
+            if (rc == -EAGAIN && !(flags & MINI_MSG_DONTWAIT) &&
+                !p->fd[fd].nonblock) {
+                p->state = 2;
+                p->blocked_on = BLK_SOCKET;
+                p->blk_op = BLK_OP_WRITE;
+                p->blk_arg = p->fd[fd].sock_idx;
+                syscall_restart = 1;
+            }
+        } else {
+            struct mini_sockaddr_in *src = NULL;
+            if (a4 && a5)
+                src = (struct mini_sockaddr_in *)a4;
+            rc = mini_sock_recv(p->fd[fd].sock_idx, (void *)a1, a2,
+                                flags, src);
+            if (src && a5) *(socklen_t *)a5 = sizeof(struct mini_sockaddr_in);
+            if (rc == -EAGAIN && !(flags & MINI_MSG_DONTWAIT) &&
+                !p->fd[fd].nonblock) {
+                p->state = 2;
+                p->blocked_on = BLK_SOCKET;
+                p->blk_op = BLK_OP_READ;
+                p->blk_arg = p->fd[fd].sock_idx;
+                syscall_restart = 1;
+            }
+        }
+        return rc;
+    }
+    case SYS_GETSOCKNAME:
+    case SYS_GETPEERNAME: {
+        int fd = (int)a0;
+        int rc;
+        if (fd < 0 || fd >= 16 || p->fd[fd].type != FD_SOCKET) return -EBADF;
+        if (!a1 || !a2) return -EFAULT;
+        if (a7 == SYS_GETSOCKNAME)
+            rc = mini_sock_getsockname(p->fd[fd].sock_idx,
+                                       (struct mini_sockaddr_in *)a1);
+        else
+            rc = mini_sock_getpeername(p->fd[fd].sock_idx,
+                                       (struct mini_sockaddr_in *)a1);
+        if (rc == 0) *(socklen_t *)a2 = sizeof(struct mini_sockaddr_in);
+        return rc;
+    }
+    case SYS_SETSOCKOPT:
+        if (a0 < 0 || a0 >= 16 || p->fd[a0].type != FD_SOCKET) return -EBADF;
+        return mini_sock_setsockopt(p->fd[a0].sock_idx, (int)a1, (int)a2,
+                                    (const void *)a3, (unsigned)a4);
+    case SYS_GETSOCKOPT:
+        if (a0 < 0 || a0 >= 16 || p->fd[a0].type != FD_SOCKET) return -EBADF;
+        return mini_sock_getsockopt(p->fd[a0].sock_idx, (int)a1, (int)a2,
+                                    (void *)a3, (unsigned *)a4);
+    case SYS_SHUTDOWN:
+        if (a0 < 0 || a0 >= 16 || p->fd[a0].type != FD_SOCKET) return -EBADF;
+        return mini_sock_shutdown(p->fd[a0].sock_idx, (int)a1);
+    case SYS_LISTEN:
+    case SYS_ACCEPT:
+        return -EOPNOTSUPP;
     case SYS_IOCTL: {
         /* Termios layout (libc/include/termios.h): four 8-byte flags,
            then c_cc[32] (8-byte), then two speeds: 288 bytes total.
            TCGETS 0x5401 / TCSETS 0x5402 / TCSETSW 0x5403. */
+        if (a0 >= 0 && a0 < 16 && p->fd[a0].type == FD_SOCKET)
+            return mini_sock_ioctl(p->fd[a0].sock_idx, (unsigned long)a1,
+                                   (void *)a2);
         if (a0 != 0 && a0 != 1 && a0 != 2) return -23;   /* ENOTTY */
         if (a1 == 0x5401) {                             /* TCGETS */
             if (!a2) return -14;
@@ -1072,6 +1276,8 @@ long sys_entry(long a7, long a0, long a1, long a2, long a3, long a4, long a5)
         int f = alloc_fd(p);
         if (f < 0) return -ENOMEM;
         p->fd[f].cloexec = (flags & 2097152) != 0;
+        p->fd[f].nonblock = (flags & 2048) != 0;
+        p->fd[f].sock_idx = -1;
         p->fd[f].ino = -1; p->fd[f].pipe_idx = -1; p->fd[f].off = 0;
         if (path && path[0] == '/' && strcmp(path, "/dev/null") == 0) {
             p->fd[f].type = FD_NULL; return f;
@@ -1141,8 +1347,8 @@ long sys_entry(long a7, long a0, long a1, long a2, long a3, long a4, long a5)
         }
         case 1: return p->fd[fd].cloexec ? 1 : 0;        /* F_GETFD */
         case 2: p->fd[fd].cloexec = (arg & 1) != 0; return 0;  /* F_SETFD */
-        case 3: return 0;                              /* F_GETFL: no flags tracked */
-        case 4: return 0;                              /* F_SETFL: no-op */
+        case 3: return p->fd[fd].nonblock ? 2048 : 0;  /* F_GETFL */
+        case 4: p->fd[fd].nonblock = (arg & 2048) != 0; return 0; /* F_SETFL */
         default: return -38;                           /* ENOSYS */
         }
     }
@@ -1424,6 +1630,8 @@ long sys_entry(long a7, long a0, long a1, long a2, long a3, long a4, long a5)
         p->fd[a0].off = (int)off;
         return off;
     }
+    case SYS_RESOLVE:
+        return mini_net_resolve((const char *)a0, (uint32_t *)a1) == 0 ? 0 : -EIO;
     case SYS_CLOCK_GETTIME: {
         struct timespec *ts = (struct timespec *)a0;
         volatile long *mt = (volatile long *)MTIME_ADDR;
@@ -1465,6 +1673,7 @@ int proc_active(void) { return cur != 0; }
    Returns how many processes were woken. */
 static int wake_blocked_events(void)
 {
+    mini_net_poll();
     int woke = 0;
     for (int i = 0; i < NPROCS; i++) {
         struct proc *q = &procs[i];
@@ -1490,6 +1699,14 @@ static int wake_blocked_events(void)
             break;
         case BLK_PIPE_WR:
             if (pipes[q->blk_arg].used && pipes[q->blk_arg].cap_used < PIPE_CAP) wake = 1;
+            break;
+        case BLK_SOCKET:
+            if (q->blk_arg >= 0 && q->blk_arg < MINI_SOCK_MAX) {
+                int operation = q->blk_op == BLK_OP_CONNECT ? MINI_SOCK_WAIT_CONNECT :
+                                q->blk_op == BLK_OP_WRITE ? MINI_SOCK_WAIT_WRITE :
+                                MINI_SOCK_WAIT_READ;
+                if (mini_sock_wait_ready((int)q->blk_arg, operation)) wake = 1;
+            }
             break;
         }
         if (wake) {
@@ -1560,6 +1777,7 @@ void trap_dispatch(long frame_sp, long sepc, long cause,
        console queue.  Without this, bytes that arrive while a child process
        is busy can be overwritten in the receiver before anyone reads them. */
     uart_drain();
+    mini_net_poll();
 
     /* Must happen BEFORE sys_entry: a fork() inside sys_entry copies the
        trap frame using p->frame_sp; if that field still holds the location
@@ -1745,6 +1963,7 @@ void trap_dispatch(long frame_sp, long sepc, long cause,
                    by polling the UART right here. */
                 long spins = 0;
                 for (;;) {
+                    mini_net_poll();
                     if (console_waiter && uart_input_ready()) break;
                     if (wake_blocked_events()) break;
                     /* No event for ~1 s at QEMU speed.  A BLK_CONSOLE waiter
@@ -1876,6 +2095,7 @@ void sched_init(void)
 {
     build_kroot();
     for (int i = 0; i < MAX_PIPES; i++) pipes[i].used = 0;
+    mini_sock_init();
     next_pid = 1;
     cur = 0;
 }

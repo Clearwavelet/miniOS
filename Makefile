@@ -15,6 +15,11 @@ PFLAGS  := -mcmodel=medany -mabi=lp64 -march=rv64imac_zicsr \
 
 EXTRA_CFLAGS ?=
 
+# lwIP is built as part of the kernel, with its port headers first in the
+# include path.  The rest of the kernel keeps using its freestanding libc
+# headers (in particular the static string routines in kernel/include).
+LWIP_INCLUDES := -Ikernel/lwip -Ivendor/lwip/src/include
+
 # ---- kernel diagnostics ----------------------------------------------
 # Off by default: an interactive shell must not have probe lines injected
 # into its output.  `make TRACE=1` puts them back when debugging.
@@ -51,10 +56,20 @@ _trace_stamp := $(shell mkdir -p $(BUILD); printf '%s' '$(TRACE)' > $(TRACE_STAM
     if [ -f $(TRACE_STAMP) ] && cmp -s $(TRACE_STAMP).new $(TRACE_STAMP); then rm -f $(TRACE_STAMP).new; \
     else mv $(TRACE_STAMP).new $(TRACE_STAMP); fi)
 
+LWIP_SRCS := core/init.c core/mem.c core/memp.c core/pbuf.c core/netif.c \
+             core/def.c core/inet_chksum.c core/raw.c core/udp.c \
+             core/tcp.c core/tcp_in.c core/tcp_out.c core/timeouts.c \
+             core/dns.c core/ip.c core/stats.c \
+             core/ipv4/ip4.c core/ipv4/ip4_addr.c core/ipv4/icmp.c \
+             core/ipv4/etharp.c netif/ethernet.c
+LWIP_OBJS := $(LWIP_SRCS:%.c=$(BUILD)/lwip/%.o)
+
 KERNEL_OBJS := $(BUILD)/start.o $(BUILD)/main.o $(BUILD)/diskfs.o \
                $(BUILD)/shell.o $(BUILD)/basic.o $(BUILD)/elf.o \
                $(BUILD)/string_impl.o $(BUILD)/virtio.o \
-               $(BUILD)/virtio_blk.o $(BUILD)/proc.o $(BUILD)/trap.o
+               $(BUILD)/virtio_blk.o $(BUILD)/virtio_net.o \
+               $(BUILD)/net_port.o $(BUILD)/socket.o $(BUILD)/proc.o $(BUILD)/trap.o \
+               $(LWIP_OBJS)
 
 all: $(BUILD)/kernel.elf $(BUILD)/disk.img
 
@@ -89,6 +104,22 @@ $(BUILD)/virtio.o: kernel/virtio.c $(TRACE_STAMP)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+$(BUILD)/virtio_net.o: kernel/virtio_net.c $(TRACE_STAMP)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(LWIP_INCLUDES) -c $< -o $@
+
+$(BUILD)/net_port.o: kernel/net_port.c $(TRACE_STAMP)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(LWIP_INCLUDES) -c $< -o $@
+
+$(BUILD)/socket.o: kernel/socket.c $(TRACE_STAMP)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(LWIP_INCLUDES) -c $< -o $@
+
+$(BUILD)/lwip/%.o: vendor/lwip/src/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(LWIP_INCLUDES) -c $< -o $@
+
 $(BUILD)/basic.o: kernel/basic.c $(TRACE_STAMP)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -107,7 +138,7 @@ $(BUILD)/trap.o: kernel/trap.S $(TRACE_STAMP)
 
 # ---- freestanding libc ----
 AR      := riscv64-elf-ar
-LIBC_SRCS := extra sys string stdio stdlib dir setjmp signal libgen poll ioctl mman resource time passwd statfs getopt fnmatch sscanf mathf bbstubs alloca wchar ctype dlfcn
+LIBC_SRCS := extra sys string stdio stdlib dir setjmp signal libgen poll ioctl net mman resource time passwd statfs getopt fnmatch sscanf mathf bbstubs alloca wchar ctype dlfcn
 LIBC_OBJS := $(LIBC_SRCS:%=$(BUILD)/libc/%.o)
 CRT0    := $(BUILD)/libc/crt0.o
 LIBA    := $(BUILD)/libc/libc.a
@@ -120,7 +151,8 @@ $(BUILD)/libc/%.o: libc/%.c
 	@mkdir -p $(BUILD)/libc
 	$(CC) $(PFLAGS) -c $< -o $@
 
--include $(wildcard $(BUILD)/*.d) $(wildcard $(BUILD)/libc/*.d)
+-include $(wildcard $(BUILD)/*.d) $(wildcard $(BUILD)/libc/*.d) \
+         $(wildcard $(BUILD)/lwip/*.d) $(wildcard $(BUILD)/lwip/*/*.d)
 
 $(LIBA): $(LIBC_OBJS)
 	$(AR) rcs $@ $(LIBC_OBJS)
@@ -141,6 +173,10 @@ $(BUILD)/argtest.elf: programs/argtest.c $(CRT0) $(LIBA)
 	$(CC) $(PFLAGS) $< $(CRT0) $(LIBA) $(GCC_LIB) -o $@
 
 $(BUILD)/hello.elf: programs/hello.c $(CRT0) $(LIBA)
+	@mkdir -p $(BUILD)
+	$(CC) $(PFLAGS) $< $(CRT0) $(LIBA) $(GCC_LIB) -o $@
+
+$(BUILD)/curl.elf: programs/curl.c $(CRT0) $(LIBA)
 	@mkdir -p $(BUILD)
 	$(CC) $(PFLAGS) $< $(CRT0) $(LIBA) $(GCC_LIB) -o $@
 
@@ -278,7 +314,7 @@ $(BUILD)/cc1.elf: gcc-port/gcc_cross_build/gcc/cc1
 	@mkdir -p $(BUILD)
 	riscv64-elf-strip $< -o $@
 
-$(BUILD)/disk.img: $(BUILD)/hello.elf $(BUILD)/editor.elf $(BUILD)/kilo.elf $(BUILD)/fact.elf $(BUILD)/lctest.elf $(BUILD)/argtest.elf $(BUILD)/fmttest.elf $(BUILD)/fptest.elf $(BUILD)/seektest.elf $(BUILD)/seektest2.elf $(BUILD)/seektest3.elf $(BUILD)/bfdtest.elf $(BUILD)/elfdump.elf $(BUILD)/busybox.elf $(BUILD)/gcc.elf $(BUILD)/cc1.elf $(BUILD)/as.elf $(BUILD)/ld.elf $(CRT0) $(LIBA) $(BUILD)/sysroot/libc_d.a $(BUILD)/sysroot/crtbegin.o $(BUILD)/sysroot/crtend.o $(BUILD)/sysroot/crt0_d.o $(BUILD)/sysroot/crtbegin_d.o $(BUILD)/sysroot/crtend_d.o $(BUILD)/sysroot/libgcc_min.a $(BUILD)/sysroot/libgloss.a programs/sum.bas programs/count.bas programs/gosub.bas programs/applets.sh tools/mkdisk.py $(wildcard libc/include/*.h libc/include/*/*.h libc/include/*/*/*.h libc/include/*/*/*/*.h)
+$(BUILD)/disk.img: $(BUILD)/hello.elf $(BUILD)/editor.elf $(BUILD)/kilo.elf $(BUILD)/fact.elf $(BUILD)/lctest.elf $(BUILD)/argtest.elf $(BUILD)/fmttest.elf $(BUILD)/fptest.elf $(BUILD)/seektest.elf $(BUILD)/seektest2.elf $(BUILD)/seektest3.elf $(BUILD)/bfdtest.elf $(BUILD)/elfdump.elf $(BUILD)/busybox.elf $(BUILD)/curl.elf $(BUILD)/gcc.elf $(BUILD)/cc1.elf $(BUILD)/as.elf $(BUILD)/ld.elf $(CRT0) $(LIBA) $(BUILD)/sysroot/libc_d.a $(BUILD)/sysroot/crtbegin.o $(BUILD)/sysroot/crtend.o $(BUILD)/sysroot/crt0_d.o $(BUILD)/sysroot/crtbegin_d.o $(BUILD)/sysroot/crtend_d.o $(BUILD)/sysroot/libgcc_min.a $(BUILD)/sysroot/libgloss.a programs/sum.bas programs/count.bas programs/gosub.bas programs/applets.sh tools/mkdisk.py $(wildcard libc/include/*.h libc/include/*/*.h libc/include/*/*/*.h libc/include/*/*/*/*.h)
 	@mkdir -p $(BUILD)
 	python3 tools/mkdisk.py $@
 

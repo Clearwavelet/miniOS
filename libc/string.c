@@ -153,6 +153,81 @@ char *strtok_r(char *s, const char *delim, char **saveptr)
     return start;
 }
 
+char *strsep(char **stringp, const char *delim)
+{
+    char *token, *end;
+    if (!stringp || !*stringp)
+        return 0;
+    token = *stringp;
+    end = token + strcspn(token, delim);
+    if (*end) {
+        *end = '\0';
+        *stringp = end + 1;
+    } else {
+        *stringp = 0;
+    }
+    return token;
+}
+
+/* Version comparison used by sort -V and ls.  This is the glibc state
+ * machine: integral digit runs compare numerically, while runs beginning
+ * with zero are treated as fractional runs.  Keeping the state machine (as
+ * opposed to a simple numeric-run comparator) is important for names such
+ * as 1.02, 1.2 and 1.10. */
+static int version_digit(unsigned char c)
+{
+    return c >= '0' && c <= '9';
+}
+
+int strverscmp(const char *s1, const char *s2)
+{
+    enum { S_N = 0, S_I = 3, S_F = 6, S_Z = 9, CMP = 2, LEN = 3 };
+    static const signed char next_state[12] = {
+        /* state       x    d    0 */
+        /* S_N */     S_N, S_I, S_Z,
+        /* S_I */     S_N, S_I, S_I,
+        /* S_F */     S_N, S_F, S_F,
+        /* S_Z */     S_N, S_F, S_Z
+    };
+    static const signed char result_type[36] = {
+        /* state   x/x x/d x/0 d/x d/d d/0 0/x 0/d 0/0 */
+        /* S_N */   CMP, CMP, CMP, CMP, LEN, CMP, CMP, CMP, CMP,
+        /* S_I */   CMP, -1, -1, +1, LEN, LEN, +1, LEN, LEN,
+        /* S_F */   CMP, CMP, CMP, CMP, CMP, CMP, CMP, CMP, CMP,
+        /* S_Z */   CMP, +1, +1, -1, CMP, CMP, -1, CMP, CMP
+    };
+    const unsigned char *p1 = (const unsigned char *)s1;
+    const unsigned char *p2 = (const unsigned char *)s2;
+    unsigned char c1, c2;
+    int state, diff;
+
+    if (p1 == p2)
+        return 0;
+    c1 = *p1++;
+    c2 = *p2++;
+    state = S_N + (c1 == '0') + (version_digit(c1) != 0);
+    while ((diff = c1 - c2) == 0) {
+        if (c1 == '\0')
+            return diff;
+        state = next_state[state];
+        c1 = *p1++;
+        c2 = *p2++;
+        state += (c1 == '0') + (version_digit(c1) != 0);
+    }
+    state = result_type[state * 3 + (c2 == '0') + (version_digit(c2) != 0)];
+    switch (state) {
+    case CMP:
+        return diff;
+    case LEN:
+        while (version_digit(*p1++))
+            if (!version_digit(*p2++))
+                return 1;
+        return version_digit(*p2) ? -1 : diff;
+    default:
+        return state;
+    }
+}
+
 size_t strspn(const char *s, const char *accept)
 {
     const char *p = s;

@@ -5,6 +5,9 @@
 #define FILENAME_MAX 4096
 #define FOPEN_MAX 16
 #define TMP_MAX 238328
+#define _IOFBF 0
+#define _IOLBF 1
+#define _IONBF 2
 #define _STDIO_H
 #ifdef __cplusplus
 extern "C" {
@@ -70,6 +73,8 @@ int   vsnprintf(char *, size_t, const char *, __gnuc_va_list);
 #define SEEK_END 2
 int   fseek(FILE *, long, int);
 long  ftell(FILE *);
+int   fseeko(FILE *, long, int);
+long  ftello(FILE *);
 
 typedef long fpos_t;
 int fgetpos(FILE *, fpos_t *);

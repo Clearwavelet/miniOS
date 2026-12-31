@@ -3,6 +3,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+#include <sys/types.h>
 
 struct group {
     char  *gr_name;
@@ -13,6 +14,8 @@ struct group {
 
 extern struct group *getgrgid(int gid);
 extern struct group *getgrnam(const char *name);
+extern int initgroups(const char *user, gid_t group);
+extern void endgrent(void);
 
 #ifdef __cplusplus
 }

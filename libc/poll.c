@@ -1,40 +1,47 @@
-/* poll for miniOS libc: checks UART line-status for tty fds and reports
-   open fds as ready otherwise (kernel has no async notification yet). */
+/* poll for miniOS libc.  The kernel performs an immediate readiness query
+ * (SYS_PPOLL); this wrapper adds the timeout/yield loop because miniOS has
+ * no asynchronous poll notification interrupt. */
 #include <poll.h>
 #include <unistd.h>
-#include <sys/stat.h>
+#include <errno.h>
+#include <time.h>
 
-#define UART0 0x10000000UL
-#define UART_LSR 5
-
-static int uart_ready(void)
+static long poll_now(struct pollfd *fds, unsigned long nfds)
 {
-    volatile unsigned char *lsr = (volatile unsigned char *)(UART0 + UART_LSR);
-    return (*lsr & 0x1) ? 1 : 0;
+    register long a7 asm("a7") = 73; /* SYS_PPOLL */
+    register long a0 asm("a0") = (long)fds;
+    register long a1 asm("a1") = (long)nfds;
+    __asm__ volatile("ecall" : "+r"(a0) : "r"(a7), "r"(a1) : "memory");
+    return a0;
+}
+
+static long millis(const struct timespec *ts)
+{
+    return ts->tv_sec * 1000L + ts->tv_nsec / 1000000L;
 }
 
 int poll(struct pollfd *fds, unsigned long nfds, int timeout)
 {
-    (void)timeout;
-    int n = 0;
-    for (unsigned long i = 0; i < nfds; i++) {
-        fds[i].revents = 0;
-        if (fds[i].fd < 0) {
-            fds[i].revents = POLLNVAL;
-            n++;
-            continue;
-        }
-        if (fds[i].events & POLLIN) {
-            /* tty: data in receive register; everything else: assume ready */
-            if (uart_ready())
-                fds[i].revents |= POLLIN;
-            else if (fds[i].fd != 0)
-                fds[i].revents |= POLLIN | POLLRDNORM;
-        }
-        if (fds[i].events & POLLOUT)
-            fds[i].revents |= POLLOUT | POLLWRNORM;
-        if (fds[i].revents)
-            n++;
+    struct timespec start, now;
+    long started = 0;
+
+    if (timeout >= 0) {
+        clock_gettime(CLOCK_REALTIME, &start);
+        started = millis(&start);
     }
-    return n;
+    for (;;) {
+        long n = poll_now(fds, nfds);
+        if (n < 0) {
+            errno_ = (int)-n;
+            return -1;
+        }
+        if (n > 0 || timeout == 0)
+            return (int)n;
+        if (timeout >= 0) {
+            clock_gettime(CLOCK_REALTIME, &now);
+            if (millis(&now) - started >= timeout)
+                return 0;
+        }
+        sys_yield();
+    }
 }

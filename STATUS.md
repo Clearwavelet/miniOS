@@ -267,3 +267,18 @@ UNLINKAT 35, MKDIRAT, RENAMEAT, GETDENTS64, NEWFSTATAT, CLOCK_GETTIME。
   `shell.c` 删除 `gui`/`desktop` 命令；`main.c`/`miniOS.h` 删除
   `fb_capture` 终端捕获；`virtio.h`/`miniOS.h` 删除 GPU/鼠标声明。
 - 回归：`make` → `MAKE_EXIT=0`；`./test.sh` → `ALL PASS`。
+
+## O. 2026-12-30：第一批 applet 与 IPv4/plain HTTP
+
+- 第一批通用 applet 和 `ifconfig`/`ping`/`wget` 已构建；`curl` 作为最小 plain-HTTP 用户程序加入磁盘列表。
+- 网络路径为 legacy virtio-net → lwIP `NO_SYS=1` raw API → kernel socket/fd → 调度器轮询；静态 IPv4/DNS 配置见 `docs/network.md`。
+- 清理临时 virtio-net/socket Trace 后重建并复测：`ifconfig`、`ping`、numeric `wget`/`curl`、DNS `curl` 及 socket dup/fork/poll/timeout 自测均通过。
+- 最终 `TRACE=0` 构建通过；使用临时最小回归磁盘运行 `./test.sh` → `ALL PASS`（含 RAMFS TEST PASS）。
+- 完整 `build/disk.img` 仍被缺失的 GCC cross-build artifact（首先是 `gcc-port/gcc_cross_build/gcc/xgcc`）阻断，尚未声称完整磁盘构建成功。
+
+## P. 2026-12-31：BusyBox 网络 applet 可用性
+
+- 重新生成 BusyBox 配置，确认 `PING`、`WGET`、`IFCONFIG` 和 `FEATURE_IFCONFIG_STATUS` 均为 `y`；`make build/busybox.elf` 构建成功。
+- 在 `kernel/main.c` 启动路径增加最小 `/proc/net/dev`，消除 `ifconfig` 的 `/proc/net/dev: ENOENT` 警告；接口地址和标志仍由网络 ioctl 提供，统计计数目前为占位零值。
+- `make build/kernel.elf` 构建成功。使用临时 raw 磁盘和本地 HTTP 服务实测：`ifconfig`、`ifconfig en0 down`/`up`、数字与 DNS `ping`、数字与 DNS `wget`、`curl` 均通过。
+- 完整 GCC/sysroot 磁盘镜像仍未生成，网络验收使用临时最小磁盘，不代表完整 `make` 已通过。

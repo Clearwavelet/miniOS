@@ -4,6 +4,7 @@ deps_libbb/mode_string.o := \
   libbb/mode_string.c \
   /Users/clearwave/Desktop/miniOS/libc/include/linux/ioctl.h \
   /Users/clearwave/Desktop/miniOS/libc/include/sys/ioctl.h \
+  /Users/clearwave/Desktop/miniOS/libc/include/linux/sockios.h \
   /Users/clearwave/Desktop/miniOS/libc/include/bbver.h \
   /Users/clearwave/Desktop/miniOS/libc/include/assert.h \
   /Users/clearwave/Desktop/miniOS/libc/include/stdio.h \
